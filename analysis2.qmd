@@ -1,0 +1,377 @@
+---
+title: "Análisis elongacion"
+format: 
+  html:
+    code-fold: true
+    embed-resources: true
+execute: 
+  messages: false
+  warnings: false
+---
+
+
+## Paquetes
+
+```{r}
+#| include: false
+library(tidyverse)
+library(glmmTMB)
+library(car)
+library(emmeans)
+library(googlesheets4)
+library(janitor)
+gs4_auth(email = "agustin.alesso2@gmail.com")
+```
+
+## Datos 
+
+```{r}
+#| include: false
+df_all <- map(1:10, ~ read_sheet(
+  "1D62Iq-NbcSrDVcUnoGX7tqMXuBRAQVDIb-Zl1XUpoWk", sheet = .x
+  ) |> 
+  clean_names() |> 
+  mutate(
+    planta = str_extract_all(planta, "\\d+") |> as.numeric(),
+    biotipo = str_remove_all(biotipo, "F1") |> str_squish()
+  )
+) |> 
+  reduce(left_join, by = c("biotipo", "planta", "ensayo")) |> 
+  rename(tasa_elong = tasa.x, tasa_ramas = tasa.y) |> 
+  mutate(across(c(planta, ensayo), as.character))
+
+df_lng <- df_all |> 
+  pivot_longer(-c(biotipo, planta, ensayo))
+```
+
+
+```{r}
+df_lng |>
+  drop_na() |> 
+  count(name, biotipo, ensayo) |> 
+    ggplot() +
+    aes(x = biotipo, y = n, fill = ensayo) +
+    geom_col() +
+    facet_wrap(~name)
+```
+
+## Grafico descriptivo
+
+::: {.panel-tabset}
+
+```{r}
+tmp <- group_nest(df_lng, name) |> 
+  mutate(
+    plt_boxplot = map2(data, name, ~ {
+      ggplot(.x) +
+      aes(x = biotipo, y = value, color = ensayo) +
+      geom_boxplot() +
+      labs(title = .y)
+    })
+  )
+```
+
+```{r}
+#| results: asis
+
+walk2(tmp$plt_boxplot, tmp$name, ~ {
+
+  cat("#### ", .y, "\n\n")
+
+  print(.x)
+
+  cat("\n\n")
+   
+
+})
+```
+
+:::
+
+## Modelos
+
+::: {.panel-tabset}
+
+### Elongación
+
+```{r}
+m <- glmmTMB(
+  tasa_elong+0.00001 ~ biotipo * ensayo, df_all,
+  family = Gamma(link = "log")
+)
+Anova(m, type = 3)
+
+m2 <- update(m, . ~. -biotipo:ensayo)
+Anova(m2, type = 3)
+m_final <- m2
+```
+
+Hay interaccion con el ensayo
+
+```{r}
+lsm_log <- emmeans(m_final, ~ biotipo)
+contr_log <- contrast(lsm_log, method = "trt.vs.ctrl", ref = "Ah39", type = "response")
+confint(contr_log)
+plot(contr_log)
+```
+
+Los ratios se expresan la diferencia de tasas entre los tratamientos indicados. Un ratio de 1 indica que ambos tienen las mismas tasas. Un ratio > 1 indicia que el biotipo X le gana a `Ah39` que está como denominador. El valor p indica si esa diferencia de tasas es significativa.
+
+```{r}
+contrast(lsm_log, method = "pairwise", type = "response")
+```
+
+Lo anterior aplica acá tambien.
+
+### Filocrono
+
+```{r}
+m <- glmmTMB(
+  filocrono ~ biotipo * ensayo, df_all,
+  family = Gamma(link = "log")
+)
+Anova(m, type = 3)
+m_final <- m
+```
+
+Hay interaccion con el ensayo
+
+```{r}
+lsm <- emmeans(m_final, ~ biotipo | ensayo)
+contrast(lsm, method = "trt.vs.ctrl", ref = "Ah39")
+```
+
+Como la variable es normal, los estimados son diferenicas de filocrono.
+
+```{r}
+contrast(lsm, method = "pairwise", type = "response")
+```
+
+Idem acá.
+
+### Tasa de ramas
+
+
+```{r}
+m <- glmmTMB(
+  tasa_ramas+0.00001 ~ biotipo * ensayo, df_all,
+  family = Gamma(link = "log")
+)
+Anova(m, type = 3)
+m_final <- m
+```
+
+Hay interaccion
+
+```{r}
+lsm_log <- emmeans(m_final, ~ biotipo | ensayo)
+contrast(lsm_log, method = "trt.vs.ctrl", ref = "Ah39", type = "response")
+```
+
+Los ratios se expresan la diferencia de tasas entre los tratamientos indicados. Un ratio de 1 indica que ambos tienen las mismas tasas. Un ratio > 1 indicia que el biotipo X le gana a `Ah39` que está como denominador. El valor p indica si esa diferencia de tasas es significativa.
+
+```{r}
+contrast(lsm_log, method = "pairwise", type = "response")
+```
+
+Lo anterior aplica acá tambien.
+
+### Biomasa
+
+```{r}
+m <- glmmTMB(
+  biomasa ~ biotipo * ensayo, df_all,
+  family = gaussian()
+)
+Anova(m, type = 3)
+m_final <- m
+```
+
+Hay interaccion con el ensayo.
+
+```{r}
+lsm <- emmeans(m_final, ~ biotipo | ensayo)
+contrast(lsm, method = "trt.vs.ctrl", ref = "Ah39")
+```
+
+Como la variable es normal, los estimados son diferenicas de biomasa.
+
+```{r}
+contrast(lsm, method = "pairwise", type = "response")
+```
+
+Idem acá.
+
+### Area foliar total
+
+```{r}
+m <- glmmTMB(
+  area_foliar_total ~ biotipo * ensayo,
+  df_all |> drop_na(area_foliar_total),
+  family = gaussian(),
+  control = glmmTMBControl(optCtrl = list(iter.max = 300))
+)
+Anova(m, type = 3)
+m_final <- m
+```
+
+Hay interaccion
+
+```{r}
+lsm <- emmeans(m_final, ~ biotipo | ensayo)
+contrast(lsm, method = "trt.vs.ctrl", ref = "Ah39")
+```
+
+Como la variable es normal, los estimados son diferenicas de area foliar total.
+
+```{r}
+contrast(lsm, method = "pairwise", type = "response")
+```
+
+Idem acá.
+
+### Area foliar vastago principal
+
+```{r}
+m <- glmmTMB(
+  area_tallo_ppal ~ biotipo * ensayo,
+  df_all |> drop_na(area_tallo_ppal),
+  family = gaussian(),
+  control = glmmTMBControl(optCtrl = list(iter.max = 300))
+)
+Anova(m, type = 3)
+m_final <- m
+```
+
+Hay interacción
+
+```{r}
+lsm <- emmeans(m_final, ~ biotipo | ensayo)
+contrast(lsm, method = "trt.vs.ctrl", ref = "Ah39")
+```
+
+Como la variable es normal, los estimados son diferenicas de area tallo principal.
+
+```{r}
+contrast(lsm, method = "pairwise", type = "response")
+```
+
+Idem acá.
+
+### Area total de ramas
+
+```{r}
+m <- glmmTMB(
+  area_ramas ~ biotipo * ensayo,
+  df_all |> drop_na(area_ramas),
+  family = gaussian(),
+  control = glmmTMBControl(optCtrl = list(iter.max = 300))
+)
+Anova(m, type = 3)
+m_final <- m
+```
+
+Hay interaccion
+
+```{r}
+lsm <- emmeans(m_final, ~ biotipo | ensayo)
+contrast(lsm, method = "trt.vs.ctrl", ref = "Ah39")
+```
+
+Como la variable es normal, los estimados son diferenicas de area ramas.
+
+```{r}
+contrast(lsm, method = "pairwise", type = "response")
+```
+
+Idem acá.
+
+
+### Aparicion 9 hoja
+
+```{r}
+m <- glmmTMB(
+  x9_hoja ~ biotipo * ensayo,
+  df_all |> drop_na(x9_hoja),
+  family = gaussian(),
+  control = glmmTMBControl(optCtrl = list(iter.max = 300))
+)
+Anova(m, type = 3)
+m_final <- m
+```
+
+Hay interaccion
+
+```{r}
+lsm <- emmeans(m_final, ~ biotipo | ensayo)
+contrast(lsm, method = "trt.vs.ctrl", ref = "Ah39")
+```
+
+Como la variable es normal, los estimados son diferenicas de aparicion 9 hojas.
+
+```{r}
+contrast(lsm, method = "pairwise", type = "response")
+```
+
+Idem acá.
+
+### Aparicion ramas
+
+```{r}
+m <- glmmTMB(
+  ramas ~ biotipo * ensayo,
+  df_all |> drop_na(ramas),
+  family = gaussian(),
+  control = glmmTMBControl(optCtrl = list(iter.max = 300))
+)
+Anova(m, type = 3)
+m_final <- m
+```
+
+Hay interaccion
+
+```{r}
+lsm <- emmeans(m_final, ~ biotipo | ensayo)
+contrast(lsm, method = "trt.vs.ctrl", ref = "Ah39")
+```
+
+Como la variable es normal, los estimados son diferenicas de aparicion ramas.
+
+```{r}
+contrast(lsm, method = "pairwise", type = "response")
+```
+
+Idem acá.
+
+
+### Inicio floracion
+
+
+```{r}
+m <- glmmTMB(
+  flor ~ biotipo * ensayo,
+  df_all |> drop_na(flor),
+  family = gaussian(),
+  control = glmmTMBControl(optCtrl = list(iter.max = 300))
+)
+Anova(m, type = 3)
+m_final <- m
+```
+
+Hay interaccion
+
+```{r}
+lsm <- emmeans(m_final, ~ biotipo | ensayo)
+contrast(lsm, method = "trt.vs.ctrl", ref = "Ah39")
+```
+
+Como la variable es normal, los estimados son diferenicas de inicio floracion.
+
+```{r}
+contrast(lsm, method = "pairwise", type = "response")
+```
+
+Idem acá.
+
+
+:::
