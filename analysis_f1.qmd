@@ -18,7 +18,9 @@ library(glmmTMB)
 library(car)
 library(emmeans)
 library(googlesheets4)
+library(janitor)
 gs4_auth(email = "agustin.alesso2@gmail.com")
+id <- "1AglJRdeD_4bceY1i8zjTDX7IIlsfhRTpuvKHpBs-_gE"
 ```
 
 ## Datos 
@@ -29,18 +31,17 @@ gs4_auth(email = "agustin.alesso2@gmail.com")
 
 ```{r}
 df_temp <- read_sheet(
-  "1AglJRdeD_4bceY1i8zjTDX7IIlsfhRTpuvKHpBs-_gE",
-  sheet = "GERMINACION TºC"
+  id, sheet = "GERMINACION TºC ", col_types = "cccncn"
 ) |>
-  select(
-    biotipo = 1, temp = 2, rep = 3,
-    p_germ = 4, bloque = 5
-  ) |>
+  clean_names() |>
   mutate(
-    bloque = factor(bloque),
-    p_germ = p_germ / 100,
-    N = 25L,
-    temp_f = factor(temp)
+    temp = as.factor(tratamiento),
+    biotipo = as.factor(biotipo),
+    bloque = as.factor(bloque),
+    prop_germ = percent_germinadas / 100,
+    n = semillas_vivas,
+    rep = repeticion,
+    .keep = "none"
   )
 df_temp |>
   count(biotipo, bloque, temp) |>
@@ -53,20 +54,20 @@ df_temp |>
 ### Potencial
 
 ```{r}
-df_pot <- read_sheet(
-  "1AglJRdeD_4bceY1i8zjTDX7IIlsfhRTpuvKHpBs-_gE",
-  sheet = "GERMINACION PO"
-) |>
-  select(
-    biotipo = 1, pot = 2, rep = 3,
-    p_germ = 4, bloque = 5
-  ) |>
+df_pot <- read_sheet(id, sheet = "GERMINACION po", col_types = "cccncn") |>
+  clean_names() |>
   mutate(
-    bloque = factor(bloque),
-    p_germ = p_germ / 100,
-    N = 25L,
-    pot_f = as.ordered(pot)
+    # tratamiento contiene los niveles de potencial en MPa (numérico)
+    pot = as.numeric(tratamiento),
+    pot_f = as.ordered(tratamiento),
+    biotipo         = as.factor(biotipo),
+    bloque          = as.factor(bloque),
+    rep = repeticion,
+    prop_germ       = percent_germinadas / 100,
+    n = semillas_vivas,
+    .keep = "none"
   )
+
 df_pot |>
   count(biotipo, bloque, pot) |>
   ggplot() +
@@ -78,15 +79,13 @@ df_pot |>
 ### Fecundidad
 
 ```{r}
-df_fec <- read_sheet(
-  "1AglJRdeD_4bceY1i8zjTDX7IIlsfhRTpuvKHpBs-_gE",
-  sheet = "N DE SEMILLA"
-) |>
-  select(
-    biotipo = 1, planta = 2, n_sem = 3
-  ) |>
+df_fec <- read_sheet(id, sheet = "N DE SEMILLA", col_types = "ccc") |>
+  clean_names() |> 
   mutate(
-    biotipo = factor(biotipo)
+    biotipo = str_glue("AH {poblacion}") |> as.factor(),
+    id_planta = n_planta,
+    n_sem = str_replace(promedio_n_semillas_placas, ",", ".") |> as.numeric(),
+    .keep = "none"
   )
 df_fec |>
   count(biotipo) |>
@@ -98,19 +97,16 @@ df_fec |>
 ### Viabilidad
 
 ```{r}
-df_viab <- read_sheet(
-  "1AglJRdeD_4bceY1i8zjTDX7IIlsfhRTpuvKHpBs-_gE",
-  sheet = "viabilidad"
-) |>
-  select(
-    biotipo = 1, rep = 2,
-    p_viab = 3, bloque = 4
-  ) |>
+df_viab <- read_sheet(id, sheet = "viabilidad", col_types = "ccnc") |>
+  clean_names() |>
   mutate(
-    bloque = factor(bloque),
-    p_viab = p_viab / 100,
-    N = 25L
+    rep     = repeticion,
+    biotipo = as.factor(biotipo),
+    bloque  = as.factor(bloque),
+    p_viab  = percent_viables / 100,
+    .keep = "none"
   )
+
 df_viab |>
   count(biotipo, bloque, rep) |>
   ggplot() +
@@ -122,17 +118,15 @@ df_viab |>
 ### Elongacion y temperatura
 
 ```{r}
-df_elong_temp <- read_sheet(
-  "1AglJRdeD_4bceY1i8zjTDX7IIlsfhRTpuvKHpBs-_gE",
-  sheet = "EMERGENCIA TºC"
-) |>
-  select(
-    temp = 1, biotipo = 2, planta = 3, elong = 4
-  ) |>
+df_elong_temp <- read_sheet(id, sheet = "Emergencia TºC", col_types = "cccc") |>
+  clean_names() |>
   mutate(
-    elong = as.numeric(elong),
-    planta = as.factor(planta),
-    planta_id = interaction(biotipo, planta)
+    temp      = as.factor(tratamiento),
+    biotipo   = str_remove(poblacion, " ") |> as.factor(),
+    planta    = as.factor(planta),
+    elong     = str_replace(tasa, ",", ".") |> as.numeric(),
+    planta_id = interaction(biotipo, planta),
+    .keep = "none"
   )
 
 df_elong_temp |>
@@ -146,19 +140,16 @@ df_elong_temp |>
 ### Elongacion y potencial
 
 ```{r}
-df_elong_pot <- read_sheet(
-  "1AglJRdeD_4bceY1i8zjTDX7IIlsfhRTpuvKHpBs-_gE",
-  sheet = "EMERGENCIA PO"
-) |>
-  select(
-    pot = 1, biotipo = 2, planta = 3, elong = 4
-  ) |>
-    mutate(
-      pot_f = as.ordered(pot),
-      planta = as.factor(planta),
-      biotipo = str_to_upper(biotipo),
-      planta_id = interaction(biotipo, planta)
-    )
+df_elong_pot <- read_sheet(id, sheet = "emergencia PO", col_types = "cccc") |>
+  clean_names() |>
+  mutate(
+    pot       = as.factor(tratamiento),
+    biotipo   = str_remove(poblacion, " ") |> as.factor(),
+    planta    = as.factor(planta),
+    elong     = as.numeric(tasa),
+    planta_id = interaction(biotipo, planta),
+    .keep = "none"
+  )
 df_elong_pot |>
   count(biotipo, pot) |>
   ggplot() +
@@ -176,7 +167,7 @@ df_elong_pot |>
 
 ```{r}
 ggplot(df_temp) +
-  aes(x = temp, y = p_germ, color = biotipo) +
+  aes(x = temp, y = prop_germ, color = biotipo) +
   geom_boxplot() +
   facet_wrap(~ bloque)
 ```
@@ -184,8 +175,8 @@ ggplot(df_temp) +
 
 ```{r}
 m_temp <- glmmTMB(
-  p_germ ~ biotipo * temp_f + (1 | bloque / rep), df_temp,
-  weights = N, family = binomial
+  prop_germ ~ biotipo * temp + (1 | bloque / rep), df_temp,
+  weights = n, family = binomial
 )
 Anova(m_temp, type = 3)
 ```
@@ -193,11 +184,11 @@ Anova(m_temp, type = 3)
 Hay interacción significativa entre el efecto de la temperatura y el biotipo en la probabilidad de germinación.
 
 ```{r}
-lsm_lgt <- emmeans(m_temp, ~ biotipo | temp_f)
+lsm_lgt <- emmeans(m_temp, ~ biotipo | temp)
 contrast(lsm_lgt, method = "trt.vs.ctrl", ref = "AH 39", type = "response")
 ```
 
-Los logit ratios se expresan la diferencia de chances de germinar entre los tratamientos indicados. Un ratio de 1 indica que ambos tienen las mismas chances (odds). Un ratio > 1 indicia que el biotipo X le gana a `AH 39` que está como denominado. El valor p indica si esa diferencia de odds es significativa.
+Los logit ratios se expresan la diferencia de chances de germinar entre los tratamientos indicados. Un ratio de 1 indica que ambos tienen las mismas chances (odds). Un ratio > 1 indicia que el biotipo X le gana a `AH 39` que está como denominador. El valor p indica si esa diferencia de odds es significativa.
 
 Por ejemplo para una temperatura de 20, todos los biotipos tienen menos chances.
 
@@ -205,7 +196,7 @@ Por ejemplo para una temperatura de 20, todos los biotipos tienen menos chances.
 
 ```{r}
 ggplot(df_pot) +
-  aes(x = pot, y = p_germ, color = biotipo) +
+  aes(x = pot, y = prop_germ, color = biotipo) +
   geom_point() +
   geom_smooth(method = "lm", formula = y ~ poly(x, 2), se = F) +
   facet_wrap(~ bloque)
@@ -213,8 +204,8 @@ ggplot(df_pot) +
 
 ```{r}
 m_pot <- glmmTMB(
-  p_germ ~ biotipo * pot_f + (1 | bloque / rep), df_pot,
-  weights = N, family = binomial
+  prop_germ ~ biotipo * pot_f + (1 | bloque / rep), df_pot,
+  weights = n, family = binomial
 )
 Anova(m_pot, type = 3)
 ```
@@ -225,6 +216,8 @@ Hay interacción significativa entre el efecto del potencial y el biotipo en la 
 lsm_lgt <- emmeans(m_pot, ~ biotipo | pot_f)
 contrast(lsm_lgt, method = "trt.vs.ctrl", ref = "AH 39", type = "response")
 ```
+
+Los logit ratios se expresan la diferencia de chances de germinar entre los tratamientos indicados. Un ratio de 1 indica que ambos tienen las mismas chances (odds). Un ratio > 1 indicia que el biotipo X le gana a `AH 39` que está como denominador. El valor p indica si esa diferencia de odds es significativa.
 
 ### Fecundidad
 
@@ -243,7 +236,7 @@ m_fec <- glmmTMB(
 Anova(m_fec, type = 3)
 ```
 
-Hay efecto del biotipo en el número de semillas producidas. En al siguiente tabla la respuesta está expresada en numero de semillas:
+Hay efecto del biotipo en el número de semillas producidas. En la siguiente tabla la respuesta está expresada en número de semillas:
 
 ```{r}
 lsm <- emmeans(m_fec, ~biotipo, type = "response")
@@ -252,7 +245,7 @@ lsm
 
 ```{r}
 lsm_log <- emmeans(m_fec, ~biotipo)
-contrast(lsm_log, method = "trt.vs.ctrl", ref = "39")
+contrast(lsm_log, method = "trt.vs.ctrl", ref = "AH 39")
 ```
 
 Acá la diferencia está entre los conteos expresados en escala logarítmica.
@@ -270,13 +263,12 @@ ggplot(df_viab) +
 
 ```{r}
 m_viab <- glmmTMB(
-  p_viab ~ biotipo + (1 | bloque / rep), df_viab,
-  weights = N, family = binomial
+  p_viab ~ biotipo + (1 | bloque / rep), df_viab, family = binomial
 )
 Anova(m_viab, type = 3)
 ```
 
-Hay efecto del biotipo en la viabilidad. La tabla muestra la probabilidad ajustada para cada biotipo.
+No hay efecto del biotipo en la viabilidad. La tabla muestra la probabilidad ajustada para cada biotipo.
 
 ```{r}
 lsm_lgt <- emmeans(m_viab, ~ biotipo, type = "response")
@@ -299,10 +291,13 @@ ggplot(df_elong_temp) +
   geom_boxplot()
 ```
 
+El dato de tasa ~ 7 es raro
 
 ```{r}
 m_elong_temp <- glmmTMB(
-  elong + 0.00001 ~ biotipo * temp + (1 | planta_id), df_elong_temp,
+  elong + 0.00001 ~ biotipo * temp + (1 | planta_id), 
+  df_elong_temp,
+  subset = elong < 6,
   family = Gamma(link = "log")
 )
 Anova(m_elong_temp, type = 3)
@@ -312,7 +307,7 @@ Hay interacción significativa entre el efecto de la temperatura y el biotipo en
 
 ```{r}
 lsm_log <- emmeans(m_elong_temp, ~ biotipo | temp)
-contrast(lsm_log, method = "trt.vs.ctrl", ref = "AH 39", type = "response")
+contrast(lsm_log, method = "trt.vs.ctrl", ref = "AH39", type = "response")
 ```
 
 Los ratios se expresan la diferencia de tasas entre los tratamientos indicados. Un ratio de 1 indica que ambos tienen las mismas tasas. Un ratio > 1 indicia que el biotipo X le gana a `AH 39` que está como denominador. El valor p indica si esa diferencia de tasas es significativa.
@@ -327,19 +322,22 @@ ggplot(df_elong_pot) +
   geom_smooth(se = F, method = "lm", formula = y ~poly(x, 2))
 ```
 
+Hay tasas levemente en 0.
+
 ```{r}
 m_elong_pot <- glmmTMB(
-  elong + 0.0001 ~ biotipo * pot_f + (1 | planta_id), df_elong_pot,
-  family = Gamma(link = "log")
+  elong + 0.0001 ~ biotipo * pot + (1 | planta_id), df_elong_pot,
+  family = Gamma(link = "log"),
+  subset = elong >= 0
 )
 Anova(m_elong_pot, type = 3)
 ```
 
-No hay interacción significativa entre el efecto del potencial (considerado como factor) y el biotipo en la tasa de elongación. Tampoco efecto del potencial por si solo. Solo efecto biotipo
+Hay interacción significativa entre el efecto del potencial (considerado como factor) y el biotipo en la tasa de elongación.
 
 ```{r}
-lsm_log <- emmeans(m_elong_pot, ~ biotipo)
-contrast(lsm_log, method = "trt.vs.ctrl", ref = "AH 39", type = "response")
+lsm_log <- emmeans(m_elong_pot, ~ biotipo | pot)
+contrast(lsm_log, method = "trt.vs.ctrl", ref = "AH39", type = "response")
 ```
 
 Los ratios se expresan la diferencia de tasas entre los tratamientos indicados. Un ratio de 1 indica que ambos tienen las mismas tasas. Un ratio > 1 indicia que el biotipo X le gana a `AH 39` que está como denominador. El valor p indica si esa diferencia de tasas es significativa.
