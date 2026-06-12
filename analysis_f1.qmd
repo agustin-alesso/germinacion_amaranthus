@@ -5,8 +5,8 @@ format:
     code-fold: true
     embed-resources: true
 execute: 
-  messages: false
-  warnings: false
+  message: false
+  warning: false
 ---
 
 
@@ -19,6 +19,7 @@ library(car)
 library(emmeans)
 library(googlesheets4)
 library(janitor)
+library(DHARMa)
 gs4_auth(email = "agustin.alesso2@gmail.com")
 id <- "1AglJRdeD_4bceY1i8zjTDX7IIlsfhRTpuvKHpBs-_gE"
 ```
@@ -31,15 +32,16 @@ id <- "1AglJRdeD_4bceY1i8zjTDX7IIlsfhRTpuvKHpBs-_gE"
 
 ```{r}
 df_temp <- read_sheet(
-  id, sheet = "GERMINACION TºC ", col_types = "cccncn"
+  id, sheet = "GERMINACION TºC ", col_types = "cccncnn"
 ) |>
   clean_names() |>
   mutate(
     temp = as.factor(tratamiento),
-    biotipo = as.factor(biotipo),
+    biotipo = as.factor(biotipos),
     bloque = as.factor(bloque),
-    prop_germ = percent_germinadas / 100,
+    prop_germ = percent_germinadas / 100, 
     n = semillas_vivas,
+    germ = round(n * prop_germ),
     rep = repeticion,
     .keep = "none"
   )
@@ -54,14 +56,14 @@ df_temp |>
 ### Potencial
 
 ```{r}
-df_pot <- read_sheet(id, sheet = "GERMINACION po", col_types = "cccncn") |>
+df_pot <- read_sheet(id, sheet = "GERMINACION po", col_types = "cccncnn") |>
   clean_names() |>
   mutate(
     # tratamiento contiene los niveles de potencial en MPa (numérico)
     pot = as.numeric(tratamiento),
     pot_f = as.ordered(tratamiento),
-    biotipo         = as.factor(biotipo),
-    bloque          = as.factor(bloque),
+    biotipo = as.factor(biotipos),
+    bloque = as.factor(bloque),
     rep = repeticion,
     prop_germ       = percent_germinadas / 100,
     n = semillas_vivas,
@@ -82,9 +84,9 @@ df_pot |>
 df_fec <- read_sheet(id, sheet = "N DE SEMILLA", col_types = "ccc") |>
   clean_names() |> 
   mutate(
-    biotipo = str_glue("AH {poblacion}") |> as.factor(),
+    biotipo = poblacion |> as.factor(),
     id_planta = n_planta,
-    n_sem = str_replace(promedio_n_semillas_placas, ",", ".") |> as.numeric(),
+    n_sem = str_replace(promedio_n_semillas, ",", ".") |> as.numeric(),
     .keep = "none"
   )
 df_fec |>
@@ -174,18 +176,41 @@ ggplot(df_temp) +
 
 
 ```{r}
-m_temp <- glmmTMB(
-  prop_germ ~ biotipo * temp + (1 | bloque / rep), df_temp,
-  weights = n, family = binomial
+# Modelo binomial
+m_temp_bin <- glmmTMB(
+  prop_germ ~ biotipo * temp + (1 | bloque / rep), df_temp, 
+  weights = n, family = "binomial"
 )
-Anova(m_temp, type = 3)
+
+# Diagnostico
+set.seed(123)
+res_bin <- simulateResiduals(m_temp_bin)
+plot(res_bin)
+```
+
+Problema de sobredispersión.
+
+```{r}
+# Modelo beta-binomial
+m_temp_bbin <- update(m_temp_bin, family = "betabinomial")
+res_bbin <- simulateResiduals(m_temp_bbin)
+plot(res_bbin)
+
+# Compara
+anova(m_temp_bin, m_temp_bbin)
+```
+
+El modelo `beta-binomial` es mejor en cuanto a los residuos pero asume que la probabilidad de germinar no es constante relajando el tema de dispersión igual entre grupos.
+
+```{r}
+Anova(m_temp_bbin, type = 3)
 ```
 
 Hay interacción significativa entre el efecto de la temperatura y el biotipo en la probabilidad de germinación.
 
 ```{r}
-lsm_lgt <- emmeans(m_temp, ~ biotipo | temp)
-contrast(lsm_lgt, method = "trt.vs.ctrl", ref = "AH 39", type = "response")
+lsm_lgt <- emmeans(m_temp_bbin, ~ biotipo | temp)
+contrast(lsm_lgt, method = "trt.vs.ctrl", ref = "Ah39", type = "response")
 ```
 
 Los logit ratios se expresan la diferencia de chances de germinar entre los tratamientos indicados. Un ratio de 1 indica que ambos tienen las mismas chances (odds). Un ratio > 1 indicia que el biotipo X le gana a `AH 39` que está como denominador. El valor p indica si esa diferencia de odds es significativa.
@@ -203,24 +228,40 @@ ggplot(df_pot) +
 ```
 
 ```{r}
-m_pot <- glmmTMB(
+# Modelo binomial
+m_pot_bin <- glmmTMB(
   prop_germ ~ biotipo * pot_f + (1 | bloque / rep), df_pot,
-  weights = n, family = binomial
+  weights = n, family = "binomial"
 )
-Anova(m_pot, type = 3)
-```
 
-Hay interacción significativa entre el efecto del potencial y el biotipo en la probabilidad de germinación.
+# Diagnostico
+set.seed(123)
+res_bin <- simulateResiduals(m_pot_bin)
+plot(res_bin)
+```
 
 ```{r}
-lsm_lgt <- emmeans(m_pot, ~ biotipo | pot_f)
-contrast(lsm_lgt, method = "trt.vs.ctrl", ref = "AH 39", type = "response")
+# Modelo beta-binomial
+m_pot_bbin <- update(m_pot_bin, family = "betabinomial")
+res_bbin <- simulateResiduals(m_pot_bbin)
+plot(res_bbin)
+
+# Compara
+anova(m_pot_bin, m_pot_bbin)
 ```
 
-Los logit ratios se expresan la diferencia de chances de germinar entre los tratamientos indicados. Un ratio de 1 indica que ambos tienen las mismas chances (odds). Un ratio > 1 indicia que el biotipo X le gana a `AH 39` que está como denominador. El valor p indica si esa diferencia de odds es significativa.
+```{r}
+Anova(m_pot_bbin, type = 3)
+```
+
+No hay interacción significativa entre el efecto del potencial y el biotipo en la probabilidad de germinación. Efectos separados.
+
+```{r}
+lsm_lgt <- emmeans(m_pot_bbin, ~ biotipo)
+contrast(lsm_lgt, method = "trt.vs.ctrl", ref = "Ah39", type = "response")
+```
 
 ### Fecundidad
-
 
 ```{r}
 ggplot(df_fec) +
@@ -229,8 +270,10 @@ ggplot(df_fec) +
 ```
 
 ```{r}
+# Modelo Poisson
 m_fec <- glmmTMB(
-  round(n_sem) ~ biotipo, df_fec,
+  round(n_sem) ~ biotipo,
+  df_fec,
   family = poisson
 )
 Anova(m_fec, type = 3)
@@ -245,7 +288,7 @@ lsm
 
 ```{r}
 lsm_log <- emmeans(m_fec, ~biotipo)
-contrast(lsm_log, method = "trt.vs.ctrl", ref = "AH 39")
+contrast(lsm_log, method = "trt.vs.ctrl", ref = "Ah39")
 ```
 
 Acá la diferencia está entre los conteos expresados en escala logarítmica.
@@ -262,16 +305,39 @@ ggplot(df_viab) +
 
 
 ```{r}
-m_viab <- glmmTMB(
-  p_viab ~ biotipo + (1 | bloque / rep), df_viab, family = binomial
+# Modelo binomial
+m_viab_bin <- glmmTMB(
+  p_viab ~ biotipo + (1 | bloque / rep), 
+  df_viab |> mutate(n = 30), 
+  family = "binomial", 
+  weights = n
 )
-Anova(m_viab, type = 3)
+
+# Diagnostico
+set.seed(123)
+res_bin <- simulateResiduals(m_viab_bin)
+testZeroInflation(res_bin)
+plot(res_bin)
 ```
 
-No hay efecto del biotipo en la viabilidad. La tabla muestra la probabilidad ajustada para cada biotipo.
+```{r}
+# Modelo beta-binomial
+m_viab_bbin <- update(m_viab_bin, family = "betabinomial")
+res_bbin <- simulateResiduals(m_viab_bbin)
+plot(res_bbin)
+
+# Compara
+anova(m_viab_bin, m_viab_bbin)
+```
 
 ```{r}
-lsm_lgt <- emmeans(m_viab, ~ biotipo, type = "response")
+Anova(m_viab_bbin)
+```
+
+Hay efecto del biotipo en la viabilidad. La tabla muestra la probabilidad ajustada para cada biotipo.
+
+```{r}
+lsm_lgt <- emmeans(m_viab_bbin, ~ biotipo, type = "response")
 lsm_lgt
 ```
 
@@ -281,7 +347,7 @@ Comparaciones con `AH 39`
 contrast(lsm_lgt, method = "trt.vs.ctrl", ref = "AH 39")
 ```
 
-Salvo `AH 36`, el resto tiene menor viabilidad que `AH 39`. Invirtiendo los odds-ratio indican que el efecto es 80 y 100% mas. para `AH 3` y `AH 7` respectivamente.
+Si bien el anova indica diferencias entre biotipos, no hay diferencias significativas entre `AH 39` y los otros biotipos.
 
 ### Elong y Temp
 
@@ -300,6 +366,14 @@ m_elong_temp <- glmmTMB(
   subset = elong < 6,
   family = Gamma(link = "log")
 )
+set.seed(123)
+res_elong <- simulateResiduals(m_elong_temp)
+plot(res_elong)
+```
+
+OK
+
+```{r}
 Anova(m_elong_temp, type = 3)
 ```
 
@@ -330,6 +404,14 @@ m_elong_pot <- glmmTMB(
   family = Gamma(link = "log"),
   subset = elong >= 0
 )
+set.seed(123)
+res_elong_pot <- simulateResiduals(m_elong_pot)
+plot(res_elong_pot)
+```
+
+OK
+
+```{r}
 Anova(m_elong_pot, type = 3)
 ```
 
