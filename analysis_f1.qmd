@@ -381,7 +381,7 @@ Hay interacción significativa entre el efecto de la temperatura y el biotipo en
 
 ```{r}
 lsm_log <- emmeans(m_elong_temp, ~ biotipo | temp)
-contrast(lsm_log, method = "trt.vs.ctrl", ref = "AH39", type = "response")
+contrast(lsm_log, method = "trt.vs.ctrl", ref = "Ah39", type = "response")
 ```
 
 Los ratios se expresan la diferencia de tasas entre los tratamientos indicados. Un ratio de 1 indica que ambos tienen las mismas tasas. Un ratio > 1 indicia que el biotipo X le gana a `AH 39` que está como denominador. El valor p indica si esa diferencia de tasas es significativa.
@@ -418,8 +418,17 @@ Anova(m_elong_pot, type = 3)
 Hay interacción significativa entre el efecto del potencial (considerado como factor) y el biotipo en la tasa de elongación.
 
 ```{r}
-lsm_log <- emmeans(m_elong_pot, ~ biotipo | pot)
-contrast(lsm_log, method = "trt.vs.ctrl", ref = "AH39", type = "response")
+lsm_log <- emmeans(
+  m_elong_pot,
+  ~ biotipo | pot,
+  data = df_elong_pot |> filter(elong >= 0)
+)
+contrast(
+  lsm_log,
+  method = "trt.vs.ctrl",
+  ref = "Ah39",
+  type = "response"
+)
 ```
 
 Los ratios se expresan la diferencia de tasas entre los tratamientos indicados. Un ratio de 1 indica que ambos tienen las mismas tasas. Un ratio > 1 indicia que el biotipo X le gana a `AH 39` que está como denominador. El valor p indica si esa diferencia de tasas es significativa.
